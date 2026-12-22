@@ -1,0 +1,176 @@
+# 股市消息整合的來源清單。新增來源：照下面格式加一筆即可，不用改程式。
+#
+# 共用欄位：
+#   id         英數字代號，不可重複（改了會讓舊資料對不上）
+#   name       網頁上顯示的名稱
+#   category   放在哪個分頁，對應下方 categories 的 id
+#   type       rss / google_news / cnyes / telegram / twse_news / twse_major_news
+#   limit      每次最多抓幾則（預設 30）
+#   keep       資料檔裡這個來源最多保留幾則（預設 150）
+#   keep_days  保留幾天（預設 14）
+#   summary    設成 false 不顯示摘要（節目說明都是業配或固定開場白時用）
+#   low_priority  設成 true 時，別的來源有同標題的消息就不顯示這則
+#   enabled    設成 false 可暫停這個來源
+
+categories:
+  - id: people
+    name: 兩位財經人
+  - id: research
+    name: 外資・研調
+  - id: official
+    name: 官方・機構
+  - id: media
+    name: 新聞平台
+
+sources:
+  # ── 兩位財經人 ─────────────────────────────────────────
+  - id: gooaye_telegram
+    name: 股癌 Telegram
+    category: people
+    type: telegram
+    channel: gooaye
+    pages: 3               # 一頁約 20 則，往回抓 3 頁，週末貼文才不會漏
+    filter_ads: true       # 濾掉集數通知與業配
+    track_citations: true  # 統計他引用哪些來源
+    keep: 1000
+    keep_days: 90
+
+  - id: gooaye_podcast
+    name: 股癌 Podcast
+    category: people
+    type: rss
+    url: https://feeds.soundon.fm/podcasts/954689a5-3096-43a4-a80b-7810b219cef3.xml
+    summary: false         # 節目說明開頭都是業配
+    limit: 5
+    keep: 10
+    keep_days: 60
+
+  - id: yutinghao_youtube
+    name: 游庭皓 早晨財經速解讀
+    category: people
+    type: rss
+    url: https://www.youtube.com/feeds/videos.xml?channel_id=UC0lbAQVpenvfA2QqzsRtL_g
+    summary: false         # 說明欄每集都是同一段開場白
+    limit: 15
+    keep: 30
+    keep_days: 30
+
+  - id: yutinghao_podcast
+    name: 游庭皓 Podcast
+    category: people
+    type: rss
+    url: https://feeds.soundcloud.com/users/soundcloud:users:735679489/sounds.rss
+    summary: false
+    low_priority: true     # 跟 YouTube 是同一集，重複時留 YouTube
+    limit: 5
+    keep: 10
+    keep_days: 60
+
+  # ── 外資・研調（原始報告付費，改收媒體轉述）─────────────
+  - id: gnews_foreign_reports
+    name: 外資報告
+    category: research
+    type: google_news
+    query: 外資 報告 目標價 when:2d
+
+  - id: gnews_ib_views
+    name: 國際投行觀點
+    category: research
+    type: google_news
+    query: (高盛 OR 摩根士丹利 OR 摩根大通 OR 美銀 OR 花旗) 股 when:2d
+
+  - id: gnews_trendforce
+    name: TrendForce 研調
+    category: research
+    type: google_news
+    query: TrendForce OR 集邦 when:3d
+
+  - id: gnews_investor_conf
+    name: 法說會
+    category: research
+    type: google_news
+    query: 法說會 when:2d
+
+  # ── 官方・機構 ─────────────────────────────────────────
+  - id: twse_news
+    name: 證交所公告
+    category: official
+    type: twse_news
+    url: https://openapi.twse.com.tw/v1/news/newsList
+    days: 3
+
+  - id: twse_major_news
+    name: 上市公司重大訊息
+    category: official
+    type: twse_major_news
+    url: https://openapi.twse.com.tw/v1/opendata/t187ap04_L
+    limit: 300
+    keep: 400
+    keep_days: 5
+
+  - id: fed_press
+    name: Fed 新聞稿
+    category: official
+    type: rss
+    url: https://www.federalreserve.gov/feeds/press_all.xml
+    limit: 15
+
+  - id: nvidia_news
+    name: NVIDIA 新聞稿
+    category: official
+    type: rss
+    url: https://nvidianews.nvidia.com/releases.xml
+    limit: 10
+
+  # ── 新聞平台 ───────────────────────────────────────────
+  - id: cnyes_tw_stock
+    name: 鉅亨網 台股
+    category: media
+    type: cnyes
+    cnyes_category: tw_stock
+    limit: 40
+
+  - id: cnyes_wd_stock
+    name: 鉅亨網 國際股
+    category: media
+    type: cnyes
+    cnyes_category: wd_stock
+
+  - id: udn_money
+    name: 經濟日報
+    category: media
+    type: rss
+    url: https://money.udn.com/rssfeed/news/1001/5590?ch=money
+
+  - id: ltn_business
+    name: 自由財經
+    category: media
+    type: rss
+    url: https://news.ltn.com.tw/rss/business.xml
+    limit: 40
+
+  - id: cna_finance
+    name: 中央社財經
+    category: media
+    type: rss
+    url: https://feeds.feedburner.com/rsscna/finance
+
+  - id: yahoo_tw_market
+    name: Yahoo 股市
+    category: media
+    type: rss
+    url: https://tw.stock.yahoo.com/rss?category=tw-market
+    limit: 50
+
+# 不能自動抓、但值得知道的資訊來源，顯示在對應分頁上方
+profiles:
+  - category: people
+    name: 游庭皓常用的資訊來源
+    note: 整理自《早晨財經速解讀》與他的貼文（2026/11–12）。標「付費」的沒辦法自動收錄，免費替代已放進本工具。
+    items:
+      - 外資投行（多經媒體轉述）：高盛、美銀、摩根士丹利、摩根大通、花旗、野村、瑞銀
+      - 產業研究：TrendForce、SemiAnalysis（付費）
+      - 外媒：彭博、華爾街日報、金融時報、日經（多為付費）
+      - 美國官方：Fed、BLS、BEA、CFTC、SEC
+      - 台灣官方：國發會景氣指標、主計總處、財政部進出口、經濟部、央行、證交所、公開資訊觀測站
+      - 圖表資料庫：Macrobond（付費，免費替代是 FRED）
