@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>股市消息整合</title>
+<style>
+  :root {
+    --bg: #f6f6f3; --card: #ffffff; --text: #1c1c1e; --muted: #66666d; --line: #e3e3de;
+    --accent: #0b63c1; --chip: #eef0f3; --new: #c2410c; --bar: #9cc3ee; --bad: #b42318;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #131315; --card: #1c1c1f; --text: #ececef; --muted: #9c9ca4; --line: #2c2c31;
+      --accent: #6ea8ff; --chip: #2a2c31; --new: #ff8f5e; --bar: #2f5b8c; --bad: #ff8a80;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.6 -apple-system, "Segoe UI", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+  }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 0 16px; }
+  header { position: sticky; top: 0; z-index: 10; background: var(--bg); border-bottom: 1px solid var(--line); }
+  .top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 12px 0 8px; }
+  h1 { font-size: 18px; margin: 0; }
+  .updated { color: var(--muted); font-size: 13px; }
+  .search {
+    width: 100%; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px;
+    background: var(--card); color: var(--text); font-size: 15px;
+  }
+  nav { display: flex; gap: 2px; overflow-x: auto; padding-top: 6px; }
+  nav button {
+    border: none; background: none; padding: 8px 12px; border-bottom: 2px solid transparent;
+    color: var(--muted); font: inherit; white-space: nowrap; cursor: pointer;
+  }
+  nav button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+  .count { font-size: 12px; color: var(--muted); margin-left: 4px; font-variant-numeric: tabular-nums; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 4px; }
+  .chip {
+    border: 1px solid var(--line); background: var(--card); color: var(--text);
+    border-radius: 999px; padding: 2px 10px; font: inherit; font-size: 13px; cursor: pointer;
+  }
+  .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .day { font-size: 13px; color: var(--muted); font-weight: 600; margin: 18px 0 6px; }
+  .item { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
+  .meta { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); }
+  .src { background: var(--chip); border-radius: 4px; padding: 0 6px; }
+  .new { color: var(--new); font-weight: 700; }
+  a.title { display: block; margin-top: 2px; color: var(--text); text-decoration: none; font-weight: 600; }
+  a.title:hover { color: var(--accent); text-decoration: underline; }
+  .summary {
+    margin: 4px 0 0; color: var(--muted); font-size: 13px;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .cited { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+  .tag { font-size: 12px; border: 1px solid var(--line); border-radius: 4px; padding: 0 6px; color: var(--muted); }
+  details.panel { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 14px 0 4px; }
+  details.panel summary { cursor: pointer; font-weight: 600; }
+  details.panel summary .note { font-weight: 400; }
+  .panel ul { margin: 8px 0 0; padding-left: 1.2em; font-size: 14px; }
+  .bars { list-style: none; padding: 0 !important; }
+  .bars li { display: grid; grid-template-columns: minmax(7em, 11em) 1fr 2.5em; gap: 8px; align-items: center; font-size: 13px; margin: 3px 0; }
+  .track { height: 10px; }
+  .bar { display: block; height: 10px; background: var(--bar); border-radius: 3px; }
+  .n { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .note { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
+  .empty { color: var(--muted); text-align: center; padding: 40px 0; }
+  footer { color: var(--muted); font-size: 12px; padding: 24px 16px 48px; }
+  footer table { border-collapse: collapse; width: 100%; margin-top: 8px; }
+  footer td { padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .bad { color: var(--bad); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="top">
+      <h1>股市消息整合</h1>
+      <span class="updated">更新：{{ updated }}</span>
+    </div>
+    <input id="q" class="search" type="search" placeholder="搜尋標題、摘要、來源（空格分隔多個關鍵字）" aria-label="搜尋">
+    <nav role="tablist">
+      {%- for tab in tabs %}
+      <button role="tab" id="tab-{{ tab.id }}" data-tab="{{ tab.id }}" aria-controls="panel-{{ tab.id }}"
+              aria-selected="{{ 'true' if loop.first else 'false' }}">{{ tab.name }}<span class="count">{{ tab.count }}</span></button>
+      {%- endfor %}
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+{%- for tab in tabs %}
+  <section role="tabpanel" id="panel-{{ tab.id }}" aria-labelledby="tab-{{ tab.id }}"{% if not loop.first %} hidden{% endif %}>
+
+    {%- for c in citations if c.category == tab.id %}
+    <details class="panel">
+      <summary>{{ c.name }}：引用來源排行{% if c.labels %}<span class="note">　前三：{% for label, n in c.labels[:3] %}{{ label }}{% if not loop.last %}、{% endif %}{% endfor %}</span>{% endif %}</summary>
+      {%- if c.labels %}
+      <ul class="bars">
+        {%- for label, n in c.labels %}
+        <li><span>{{ label }}</span><span class="track"><span class="bar" style="width: {{ (n / c.max * 100) | round(1) }}%"></span></span><span class="n">{{ n }}</span></li>
+        {%- endfor %}
+      </ul>
+      {%- if c.x_accounts %}
+      <p class="note">X 帳號：{% for h, n in c.x_accounts %}@{{ h }}（{{ n }}）{% if not loop.last %}、{% endif %}{% endfor %}</p>
+      {%- endif %}
+      {%- else %}
+      <p class="note">還沒有統計資料。</p>
+      {%- endif %}
+      <p class="note">統計 {{ c.since_label }} 起 {{ c.posts }} 則貼文（已排除集數通知與業配）裡的連結與文字提及，同一則貼文的同一來源只算一次。圖片裡的來源無法辨識。</p>
+    </details>
+    {%- endfor %}
+
+    {%- for p in profiles if p.category == tab.id %}
+    <details class="panel">
+      <summary>{{ p.name }}</summary>
+      <ul>{% for line in p['items'] %}<li>{{ line }}</li>{% endfor %}</ul>
+      {%- if p.note %}<p class="note">{{ p.note }}</p>{% endif %}
+    </details>
+    {%- endfor %}
+
+    <div class="chips">
+      <button class="chip" aria-pressed="true" data-source="">全部</button>
+      {%- for s in tab.sources %}
+      <button class="chip" aria-pressed="false" data-source="{{ s }}">{{ s }}</button>
+      {%- endfor %}
+    </div>
+
+    {%- for group in tab.groups %}
+    <div class="group">
+      <div class="day">{{ group.label }}</div>
+      {%- for it in group['items'] %}
+      <article class="item" data-source="{{ it.source }}">
+        <div class="meta"><span>{{ it.time }}</span><span class="src">{{ it.source }}</span>{% if it.is_new %}<span class="new">新</span>{% endif %}</div>
+        <a class="title" href="{{ it.url }}" target="_blank" rel="noopener noreferrer">{{ it.title }}</a>
+        {%- if it.summary %}<p class="summary">{{ it.summary }}</p>{% endif %}
+        {%- if it.cited %}<div class="cited">{% for c in it.cited %}<span class="tag">{{ c }}</span>{% endfor %}</div>{% endif %}
+      </article>
+      {%- endfor %}
+    </div>
+    {%- else %}
+    <p class="empty">目前沒有資料</p>
+    {%- endfor %}
+    <p class="empty" data-nomatch hidden>沒有符合的消息</p>
+  </section>
+{%- endfor %}
+</main>
+
+<footer class="wrap">
+  <details>
+    <summary>資料來源狀態（{{ ok_count }}/{{ status | length }} 正常）</summary>
+    <table>
+      {%- for s in status %}
+      <tr>
+        <td>{{ s.name }}</td>
+        <td>{% if s.ok %}✅ {{ s.count }} 則{% else %}<span class="bad">❌ {{ s.error }}</span>{% endif %}</td>
+        <td>最後成功：{{ s.last_ok or '—' }}</td>
+      </tr>
+      {%- endfor %}
+    </table>
+  </details>
+  <p>本頁只整理公開的標題、連結與簡短摘要，內容著作權屬原作者，請點連結看原文。資訊整理不構成投資建議。</p>
+</footer>
+
+<script>
+(() => {
+  const tabs = [...document.querySelectorAll('[role="tab"]')];
+  const panels = [...document.querySelectorAll('[role="tabpanel"]')];
+  const q = document.getElementById('q');
+  document.querySelectorAll('.item').forEach(el => { el._t = el.textContent.toLowerCase(); });
+
+  function show(id) {
+    tabs.forEach(t => t.setAttribute('aria-selected', String(t.dataset.tab === id)));
+    panels.forEach(p => { p.hidden = p.id !== 'panel-' + id; });
+    history.replaceState(null, '', '#' + id);
+  }
+  tabs.forEach(t => t.addEventListener('click', () => show(t.dataset.tab)));
+  const initial = location.hash.slice(1);
+  if (tabs.some(t => t.dataset.tab === initial)) show(initial);
+
+  function apply() {
+    const words = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    panels.forEach((p, i) => {
+      const src = p.dataset.source || '';
+      let n = 0;
+      p.querySelectorAll('.item').forEach(el => {
+        const ok = (!src || el.dataset.source === src) && words.every(w => el._t.includes(w));
+        el.hidden = !ok;
+        if (ok) n++;
+      });
+      p.querySelectorAll('.group').forEach(g => { g.hidden = !g.querySelector('.item:not([hidden])'); });
+      const nm = p.querySelector('[data-nomatch]');
+      if (nm) nm.hidden = n > 0 || !p.querySelector('.item');
+      tabs[i].querySelector('.count').textContent = n;
+    });
+  }
+  let timer;
+  q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(apply, 150); });
+  panels.forEach(p => p.querySelectorAll('.chip').forEach(c => c.addEventListener('click', () => {
+    p.dataset.source = c.dataset.source;
+    p.querySelectorAll('.chip').forEach(x => x.setAttribute('aria-pressed', String(x === c)));
+    apply();
+  })));
+})();
+</script>
+</body>
+</html>
