@@ -1,0 +1,96 @@
+# 抓取股市消息 → 資料有變更才 commit 回 repo → 部署 GitHub Pages；失敗時開 Issue 通知。
+# action 版本於 2026-12 確認（checkout v7、setup-python v7、configure-pages v6、upload-pages-artifact v5、deploy-pages v5）
+name: 更新股市消息
+
+on:
+  schedule:
+    # cron 一律是 UTC；台灣時間 = UTC + 8。避開整點，排程仍可能延遲數分鐘到更久。
+    - cron: "37 23 * * 0-4"   # 台灣 週一～週五 07:37（UTC 是前一天 23:37，所以星期往前調成週日～週四）
+    - cron: "7 7 * * 1-5"     # 台灣 週一～週五 15:07
+  workflow_dispatch: {}       # 可在 Actions 頁面或用 gh workflow run 手動觸發
+
+permissions: {}               # 預設不給任何權限，各 job 再各自宣告最小權限
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write         # commit 資料回 repo
+    env:
+      TZ: Asia/Taipei
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: 安裝套件
+        run: pip install -r requirements.txt
+
+      - name: 抓取消息並產生網頁
+        run: python src/main.py
+
+      - name: 資料有變更才 commit 回 repo
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- data/
+          if git diff --cached --quiet; then
+            echo "沒有新資料，略過 commit"
+            exit 0
+          fi
+          git commit -m "chore: 自動更新資料 $(date +'%Y-%m-%d %H:%M')"
+          for i in 1 2 3; do
+            git pull --rebase && git push && exit 0
+            echo "push 失敗，5 秒後重試（第 $i 次）"
+            sleep 5
+          done
+          exit 1
+
+      - name: 打包網頁
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    needs: update
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v6
+      - id: deployment
+        uses: actions/deploy-pages@v5
+
+  notify:
+    needs: [update, deploy]
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: 開 Issue 通知（已有未關閉的就留言，不重複開）
+        run: |
+          existing=$(gh issue list --state open --search "排程失敗 in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "又失敗一次：$RUN_URL"
+          else
+            gh issue create --title "排程失敗：${{ github.workflow }}" --body "執行紀錄：$RUN_URL"
+          fi
