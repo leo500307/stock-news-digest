@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from datetime import datetime, timezone
@@ -84,6 +85,8 @@ def collect(sources: list[dict], only: set[str] | None) -> tuple[list[dict], dic
             msg = f"{type(exc).__name__}: {exc}"[:200]
             status[src["id"]] = {"ok": False, "count": 0, "error": msg}
             print(f"  FAIL {src['name']}：{msg}", file=sys.stderr)
+            if os.environ.get("GITHUB_ACTIONS"):  # 在 Actions 執行摘要顯示黃色警告
+                print(f"::warning title=來源抓取失敗::{src['name']}：{msg}")
     return new_items, status
 
 
