@@ -1,0 +1,38 @@
+# 機密
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+service-account*.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# 產出的網頁（由 GitHub Actions 部署，不進 git）
+site/
+
+# 編輯器 / 系統
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 暫存與日誌
+*.log
+tmp/
+.cache/
+
+# Claude Code 個人設定
+.claude/settings.local.json
