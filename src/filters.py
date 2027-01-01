@@ -9,6 +9,9 @@ from urllib.parse import urlparse
 
 DEFAULT_KEEP = 150
 DEFAULT_KEEP_DAYS = 14
+PHOTO_GAP = timedelta(seconds=120)    # 圖片與文字相隔多久內算同一則
+CLUSTER_WINDOW = timedelta(hours=36)  # 多久內的相似標題才算同一則新聞
+CLUSTER_SIMILARITY = 0.4  # 用實際資料抽查過：0.4 幾乎都是同一則，再低會混進不同新聞
 
 # ── 業配與集數通知 ─────────────────────────────────────────
 AD_RE = re.compile(r"\A\s*EP\s?\d+|贊助|業配|折扣碼|優惠碼|專屬價|專屬優惠|linktr\.ee/gooaye", re.IGNORECASE)
@@ -16,6 +19,30 @@ AD_RE = re.compile(r"\A\s*EP\s?\d+|贊助|業配|折扣碼|優惠碼|專屬價|�
 
 def is_ad(text: str | None) -> bool:
     return bool(AD_RE.search(text or ""))
+
+
+def attach_photos(posts: list[dict]) -> list[dict]:
+    """Telegram 的圖和文字常是分開的貼文：把純圖片併進前後兩分鐘內最近的貼文，記成附圖數量。
+
+    要在濾業配之前做，業配的圖才會跟著業配一起被濾掉。
+    """
+    ordered = sorted(posts, key=lambda p: p["published"])
+    times = [datetime.fromisoformat(p["published"]) for p in ordered]
+    texts = [i for i, p in enumerate(ordered) if not p.get("_photo_only")]
+    out, last_photo = [], None
+    for i, post in enumerate(ordered):
+        if not post.get("_photo_only"):
+            out.append(post)
+            continue
+        host = min(texts, key=lambda k: abs(times[k] - times[i]), default=None)
+        if host is not None and abs(times[host] - times[i]) <= PHOTO_GAP:
+            ordered[host]["photos"] = ordered[host].get("photos", 0) + 1
+        elif last_photo is not None and times[i] - times[last_photo] <= PHOTO_GAP:
+            ordered[last_photo]["photos"] += 1
+        else:
+            post["photos"], last_photo = 1, i
+            out.append(post)
+    return out
 
 
 # ── 引用來源 ──────────────────────────────────────────────
@@ -173,15 +200,30 @@ def dedupe_titles(items: list[dict], low_priority: set[str]) -> list[dict]:
     return [it for it in items if it["id"] in keep_ids]
 
 
+def is_wanted(source: dict, title: str) -> bool:
+    """標題是否符合這個來源的 include / exclude 規則。"""
+    include, exclude = source.get("include"), source.get("exclude")
+    return not (include and not re.search(include, title)) and not (exclude and re.search(exclude, title))
+
+
 def merge_items(old: list[dict], new: list[dict], sources: list[dict], now: datetime,
-                low_priority: set[str] = frozenset()) -> list[dict]:
-    """合併舊資料與新抓到的資料：同一則保留第一次看到的時間，再套用各來源的保留天數與數量上限。"""
+                low_priority: set[str] = frozenset(), refreshed: dict[str, str] | None = None) -> list[dict]:
+    """合併舊資料與新抓到的資料：同一則保留第一次看到的時間，再套用各來源的保留天數與數量上限。
+
+    refreshed 是 {來源: 時間}：該來源這個時間之後的內容已整段重抓，舊資料裡沒再出現的（被刪除或併入別則）就移除。
+    """
     now_iso = now.isoformat(timespec="seconds")
-    by_id = {it["id"]: it for it in old}
+    new_ids = {item_id(it) for it in new}
+    by_id = {
+        it["id"]: it for it in old
+        if it["id"] in new_ids or it["published"] < (refreshed or {}).get(it["source_id"], "9999")
+    }
     for it in new:
         it = {**it, "id": item_id(it)}
         prev = by_id.get(it["id"])
         it["first_seen"] = prev.get("first_seen", now_iso) if prev else now_iso
+        if it.get("undated") and prev:  # 來源沒給發布時間，沿用第一次收錄的時間
+            it["published"] = prev["published"]
         by_id[it["id"]] = it
 
     conf = {s["id"]: s for s in sources}
@@ -189,7 +231,7 @@ def merge_items(old: list[dict], new: list[dict], sources: list[dict], now: date
     kept = []
     for it in sorted(by_id.values(), key=lambda x: datetime.fromisoformat(x["published"]), reverse=True):
         src = conf.get(it["source_id"])
-        if src is None:  # 來源已從清單移除
+        if src is None or not is_wanted(src, it["title"]):  # 來源已移除，或規則改過後不再收
             continue
         if datetime.fromisoformat(it["published"]) < now - timedelta(days=src.get("keep_days", DEFAULT_KEEP_DAYS)):
             continue
@@ -198,3 +240,62 @@ def merge_items(old: list[dict], new: list[dict], sources: list[dict], now: date
         per_source[src["id"]] += 1
         kept.append(it)
     return dedupe_titles(kept, set(low_priority))
+
+
+# ── 同一則新聞合併顯示 ──────────────────────────────────────
+OUTLET_GROUPS = (("鉅亨", "鉅亨網"), ("yahoo", "Yahoo"), ("自由", "自由財經"), ("中央社", "中央社"), ("moomoo", "Moomoo"),
+                 ("經濟日報", "聯合報系"), ("聯合", "聯合報系"), ("udn", "聯合報系"), ("彭博", "彭博"), ("wsj", "WSJ"), ("ft", "FT"))
+
+
+def outlet_of(item: dict) -> str:
+    """實際的媒體名稱；同一家媒體的不同寫法算同一家，計算「幾家報導」才準。"""
+    name = item.get("outlet") or item["source"]
+    lowered = name.lower()
+    return next((label for prefix, label in OUTLET_GROUPS if lowered.startswith(prefix)), name)
+
+
+def _bigrams(title: str) -> set[str]:
+    text = normalize_title(title)
+    return {text[i:i + 2] for i in range(len(text) - 1)}
+
+
+def _signature(title: str) -> tuple:
+    """比對同一則新聞用的特徵：相鄰兩字的集合、數字、公告的公司名稱（「某公司:公告…」）。"""
+    company = re.match(r"([^:：]{1,12})[:：]\s*公告", title)
+    numbers = set(re.findall(r"\d+(?:\.\d+)?", title.replace(",", "")))
+    return _bigrams(title), numbers, company.group(1).strip() if company else None
+
+
+def _same_story(a: tuple, b: tuple) -> bool:
+    """標題夠像，而且數字、公告公司不互相矛盾（格式固定的報價與公告，內容不同就是不同則）。"""
+    grams_a, nums_a, company_a = a
+    grams_b, nums_b, company_b = b
+    if not grams_a or not grams_b or company_a != company_b:
+        return False
+    shared = len(grams_a & grams_b)
+    if shared / len(grams_a | grams_b) < CLUSTER_SIMILARITY:
+        return False
+    return not nums_a or not nums_b or nums_a <= nums_b or nums_b <= nums_a
+
+
+def cluster_items(items: list[dict], low_priority: set[str] = frozenset()) -> list[dict]:
+    """把不同媒體報導的同一則新聞收成一則，其他報導放進 others。回傳新的清單，不改動原資料。"""
+    clusters: list[dict] = []
+    for it in sorted(items, key=lambda x: x["published"], reverse=True):
+        when = datetime.fromisoformat(it["published"])
+        sig = _signature(it["title"])
+        for c in reversed(clusters):
+            if c["oldest"] - when > CLUSTER_WINDOW:
+                continue
+            if _same_story(sig, c["sig"]):
+                c["members"].append(it)
+                break
+        else:
+            clusters.append({"sig": sig, "oldest": when, "members": [it]})
+    out = []
+    for c in clusters:
+        # 優先顯示直接來源；同樣條件下留有摘要的，再來留較新的
+        lead = min(c["members"], key=lambda m: (m["source_id"] in low_priority, not m["summary"]))
+        others = [m for m in c["members"] if m is not lead]
+        out.append({**lead, "others": others, "outlets": len({outlet_of(m) for m in c["members"]})})
+    return out
