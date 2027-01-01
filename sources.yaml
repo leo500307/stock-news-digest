@@ -92,6 +92,7 @@ sources:
     type: rss
     url: https://www.macromicro.me/rss
     keep_days: 30
+    enabled: false         # 本機抓得到，但對方擋 GitHub 的主機（403）；只在自己電腦執行時可改成 true
 
   - id: semianalysis
     name: SemiAnalysis
