@@ -13,19 +13,22 @@ import json
 import os
 import sys
 import time
-from datetime import datetime, timezone
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import yaml
 
 import fetchers
 import filters
+import market
 import render
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_PATH = ROOT / "sources.yaml"
 DATA_PATH = ROOT / "data" / "items.json"
 SITE_PATH = ROOT / "site" / "index.html"
+NEW_WITHIN = timedelta(hours=12)  # 一天更新好幾次，12 小時內收錄的都標「新」
 
 FETCHERS = {
     "rss": fetchers.fetch_rss,
@@ -52,11 +55,16 @@ def save_store(path: Path, store: dict) -> None:
 
 
 def postprocess(source: dict, items: list[dict]) -> list[dict]:
-    """整理摘要；Telegram 貼文另外濾掉業配、算出引用來源，然後丟掉全文（不把全文存進公開 repo）。"""
+    """依 sources.yaml 的設定整理一個來源；Telegram 全文只拿來判斷業配與引用來源，不存進公開 repo。"""
+    if source["type"] == "telegram":
+        items = filters.attach_photos(items)
     out = []
     for it in items:
         text = it.pop("_text", None)
         links = it.pop("links", [])
+        it.pop("_photo_only", None)
+        if not filters.is_wanted(source, it["title"]):
+            continue
         if source.get("summary") is False or filters.repeats_title(it["title"], it["summary"]):
             it["summary"] = ""
         if text is not None:
@@ -70,24 +78,40 @@ def postprocess(source: dict, items: list[dict]) -> list[dict]:
     return out
 
 
-def collect(sources: list[dict], only: set[str] | None) -> tuple[list[dict], dict]:
-    new_items, status = [], {}
-    for src in sources:
-        if only and src["id"] not in only:
-            continue
-        start = time.monotonic()
-        try:
-            items = postprocess(src, FETCHERS[src["type"]](src))
-            status[src["id"]] = {"ok": True, "count": len(items), "error": ""}
+def fetch_source(src: dict) -> tuple[list[dict], dict, str | None]:
+    """抓一個來源，回傳（消息、狀態、這次完整重抓的起點時間）。失敗不影響其他來源。"""
+    start = time.monotonic()
+    try:
+        raw = FETCHERS[src["type"]](src)
+        since = min((it["published"] for it in raw), default=None) if src["type"] == "telegram" else None
+        items = postprocess(src, raw)
+        # Telegram 少掉的主要是併入文字的圖片，不算略過
+        skipped = 0 if src["type"] == "telegram" else len(raw) - len(items)
+        return items, {"ok": True, "count": len(items), "skipped": skipped, "error": "",
+                       "seconds": round(time.monotonic() - start, 1)}, since
+    except Exception as exc:  # noqa: BLE001
+        return [], {"ok": False, "count": 0, "skipped": 0, "error": f"{type(exc).__name__}: {exc}"[:200],
+                    "seconds": round(time.monotonic() - start, 1)}, None
+
+
+def collect(sources: list[dict]) -> tuple[list[dict], dict, dict]:
+    """平行抓取所有來源（同一家網站在抓取器裡另有間隔限制），依清單順序印出結果。"""
+    new_items, status, refreshed = [], {}, {}
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        for src, (items, st, since) in zip(sources, pool.map(fetch_source, sources)):
+            seconds = st.pop("seconds")
+            status[src["id"]] = st
             new_items += items
-            print(f"  OK   {src['name']}：{len(items)} 則（{time.monotonic() - start:.1f}s）")
-        except Exception as exc:  # noqa: BLE001 - 單一來源失敗不影響其他來源
-            msg = f"{type(exc).__name__}: {exc}"[:200]
-            status[src["id"]] = {"ok": False, "count": 0, "error": msg}
-            print(f"  FAIL {src['name']}：{msg}", file=sys.stderr)
-            if os.environ.get("GITHUB_ACTIONS"):  # 在 Actions 執行摘要顯示黃色警告
-                print(f"::warning title=來源抓取失敗::{src['name']}：{msg}")
-    return new_items, status
+            if since:
+                refreshed[src["id"]] = since
+            if st["ok"]:
+                skipped = f"，略過 {st['skipped']} 則" if st["skipped"] else ""
+                print(f"  OK   {src['name']}：{st['count']} 則{skipped}（{seconds}s）")
+            else:
+                print(f"  FAIL {src['name']}：{st['error']}", file=sys.stderr)
+                if os.environ.get("GITHUB_ACTIONS"):  # 在 Actions 執行摘要顯示黃色警告
+                    print(f"::warning title=來源抓取失敗::{src['name']}：{st['error']}")
+    return new_items, status, refreshed
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -108,23 +132,24 @@ def main(argv: list[str] | None = None) -> int:
     store = load_store(DATA_PATH)
     now = datetime.now(timezone.utc).replace(microsecond=0)
     exit_code = 0
+    low_priority = {s["id"] for s in sources if s["type"] == "google_news" or s.get("low_priority")}
 
     if args.offline:
         updated_at = datetime.fromisoformat(store["updated_at"]) if store["updated_at"] else now
-        new_since = updated_at
     else:
-        only = set(args.only) if args.only else None
-        print(f"開始抓取（{len(only) if only else len(sources)} 個來源）")
-        new_items, status = collect(sources, only)
+        picked = [s for s in sources if not args.only or s["id"] in args.only]
+        print(f"開始抓取（{len(picked)} 個來源）")
+        new_items, status, refreshed = collect(picked)
         for sid, st in status.items():
             prev = store["status"].get(sid, {})
             st["last_ok"] = now.isoformat() if st["ok"] else prev.get("last_ok")
             store["status"][sid] = st
-        low_priority = {s["id"] for s in sources if s["type"] == "google_news" or s.get("low_priority")}
-        store["items"] = filters.merge_items(store["items"], new_items, sources, now, low_priority)
+        store["items"] = filters.merge_items(store["items"], new_items, sources, now, low_priority, refreshed)
+        if not args.only:
+            store["market"] = market.fetch_market(store.get("market"))
         store["updated_at"] = now.isoformat()
         save_store(DATA_PATH, store)
-        updated_at = new_since = now
+        updated_at = now
         ok = sum(1 for st in status.values() if st["ok"])
         print(f"完成：{ok}/{len(status)} 個來源成功，資料檔共 {len(store['items'])} 則")
         if ok == 0:
@@ -136,6 +161,7 @@ def main(argv: list[str] | None = None) -> int:
         last_ok = st.get("last_ok")
         status_rows.append({
             "name": s["name"], "ok": st.get("ok", False), "count": st.get("count", 0),
+            "skipped": st.get("skipped", 0),
             "error": st.get("error", "尚未抓取"),
             "last_ok": render.fmt_full(render.to_tw(last_ok)) if last_ok else None,
         })
@@ -145,7 +171,8 @@ def main(argv: list[str] | None = None) -> int:
             tally = filters.tally_citations(store["items"], s["id"])
             citations.append({"name": s["name"], "category": s["category"], **tally})
 
-    render.render(store["items"], config, status_rows, citations, updated_at, new_since, SITE_PATH)
+    render.render(store["items"], config, status_rows, citations, updated_at, updated_at - NEW_WITHIN, SITE_PATH,
+                  market=store.get("market"), low_priority=low_priority)
     print(f"網頁已產生：{SITE_PATH.relative_to(ROOT)}")
     return exit_code
 

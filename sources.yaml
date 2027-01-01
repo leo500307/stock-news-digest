@@ -10,13 +10,17 @@
 #   keep_days  保留幾天（預設 14）
 #   summary    設成 false 不顯示摘要（節目說明都是業配或固定開場白時用）
 #   low_priority  設成 true 時，別的來源有同標題的消息就不顯示這則
+#   include / exclude  標題符合（或不符合）這個規則才收，用來濾掉例行公告；略過幾則會列在網頁底部
+#   used_by    哪一位常引用這個來源，會在消息旁標示
 #   enabled    設成 false 可暫停這個來源
 
 categories:
   - id: people
     name: 兩位財經人
   - id: research
-    name: 外資・研調
+    name: 券商・外資・研調
+  - id: global
+    name: 國際外媒
   - id: official
     name: 官方・機構
   - id: media
@@ -29,7 +33,7 @@ sources:
     category: people
     type: telegram
     channel: gooaye
-    pages: 3               # 一頁約 20 則，往回抓 3 頁，週末貼文才不會漏
+    pages: 5               # 一頁約 20 則，往回抓 5 頁（約一個多月），舊貼文的圖片才能併回文字
     filter_ads: true       # 濾掉集數通知與業配
     track_citations: true  # 統計他引用哪些來源
     keep: 1000
@@ -66,7 +70,40 @@ sources:
     keep: 10
     keep_days: 60
 
-  # ── 外資・研調（原始報告付費，改收媒體轉述）─────────────
+  # ── 券商・外資・研調 ────────────────────────────────────
+  - id: sinotrade
+    name: 永豐金證券 豐雲學堂
+    category: research
+    type: rss
+    url: https://www.sinotrade.com.tw/richclub/rss
+    limit: 20
+
+  - id: trendforce
+    name: TrendForce 官方
+    category: research
+    type: rss
+    url: https://www.trendforce.com.tw/feed/Semiconductors.html
+    used_by: [游庭皓, 股癌]
+    keep_days: 30
+
+  - id: macromicro
+    name: 財經 M 平方
+    category: research
+    type: rss
+    url: https://www.macromicro.me/rss
+    keep_days: 30
+
+  - id: semianalysis
+    name: SemiAnalysis
+    category: research
+    type: rss
+    url: https://newsletter.semianalysis.com/feed
+    summary: false         # 多為付費文章，只放標題與連結
+    used_by: [游庭皓]
+    limit: 10
+    keep_days: 30
+
+  # 以下：外資原始報告只給客戶看，改收媒體轉述
   - id: gnews_foreign_reports
     name: 外資報告
     category: research
@@ -90,6 +127,71 @@ sources:
     category: research
     type: google_news
     query: 法說會 when:2d
+    exclude: 受邀參加|受邀出席|之相關資訊|召開法人說明會
+
+  # ── 國際外媒（官方 RSS，全文多需付費，只放標題與連結）────
+  - id: bloomberg_markets
+    name: 彭博 市場
+    category: global
+    type: rss
+    url: https://feeds.bloomberg.com/markets/news.rss
+    summary: false
+    used_by: [游庭皓, 股癌]
+    keep_days: 4
+
+  - id: bloomberg_tech
+    name: 彭博 科技
+    category: global
+    type: rss
+    url: https://feeds.bloomberg.com/technology/news.rss
+    summary: false
+    used_by: [游庭皓, 股癌]
+    keep_days: 4
+
+  - id: ft_markets
+    name: FT 市場
+    category: global
+    type: rss
+    url: https://www.ft.com/markets?format=rss
+    summary: false
+    used_by: [游庭皓, 股癌]
+    keep_days: 4
+
+  - id: ft_tech
+    name: FT 科技
+    category: global
+    type: rss
+    url: https://www.ft.com/technology?format=rss
+    summary: false
+    used_by: [游庭皓, 股癌]
+    keep_days: 4
+
+  - id: wsj_markets
+    name: WSJ 市場
+    category: global
+    type: rss
+    url: https://feeds.content.dowjones.io/public/rss/RSSMarketsMain
+    summary: false
+    used_by: [游庭皓]
+    keep_days: 4
+
+  - id: nikkei_asia
+    name: 日經亞洲
+    category: global
+    type: rss
+    url: https://asia.nikkei.com/rss/feed/nar
+    summary: false
+    used_by: [游庭皓]
+    limit: 20
+    keep_days: 4
+
+  - id: cnbc
+    name: CNBC
+    category: global
+    type: rss
+    url: https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114
+    summary: false
+    keep_days: 4
 
   # ── 官方・機構 ─────────────────────────────────────────
   - id: twse_news
@@ -105,8 +207,53 @@ sources:
     type: twse_major_news
     url: https://openapi.twse.com.tw/v1/opendata/t187ap04_L
     limit: 300
-    keep: 400
-    keep_days: 5
+    keep: 300
+    keep_days: 4
+    used_by: [游庭皓]
+    exclude: &routine 背書保證|資金貸與|競業|發言人|稽核主管|會計主管|公司治理主管|資訊安全長|使用權資產|限制員工權利|基準日|更正|補充公告
+
+  - id: tpex_major_news
+    name: 上櫃公司重大訊息
+    category: official
+    type: twse_major_news
+    url: https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap04_O
+    limit: 300
+    keep: 200
+    keep_days: 4
+    used_by: [游庭皓]
+    exclude: *routine
+
+  - id: gnews_tw_macro
+    name: 台灣總經數據
+    category: official
+    type: google_news
+    query: (景氣燈號 OR 外銷訂單 OR 海關進出口 OR 主計總處) when:3d
+    used_by: [游庭皓]
+
+  - id: gnews_us_macro
+    name: 美國總經數據
+    category: official
+    type: google_news
+    query: 美國 (非農 OR CPI OR PCE OR 初領失業金) when:2d
+    used_by: [游庭皓]
+
+  - id: cbc_tw
+    name: 中央銀行
+    category: official
+    type: rss
+    url: https://www.cbc.gov.tw/tw/rss-302-1.xml
+    limit: 30
+    include: 利率|理監事|外匯存底|貨幣總計數|信用管制|匯率|房貸
+    used_by: [游庭皓]
+
+  - id: bea
+    name: 美國經濟分析局 BEA
+    category: official
+    type: rss
+    url: https://apps.bea.gov/rss/rss.xml
+    limit: 10
+    keep_days: 30
+    used_by: [游庭皓]
 
   - id: fed_press
     name: Fed 新聞稿
@@ -114,6 +261,7 @@ sources:
     type: rss
     url: https://www.federalreserve.gov/feeds/press_all.xml
     limit: 15
+    used_by: [游庭皓]
 
   - id: nvidia_news
     name: NVIDIA 新聞稿
@@ -121,6 +269,8 @@ sources:
     type: rss
     url: https://nvidianews.nvidia.com/releases.xml
     limit: 10
+    keep_days: 30
+    used_by: [股癌]
 
   # ── 新聞平台 ───────────────────────────────────────────
   - id: cnyes_tw_stock
@@ -162,15 +312,30 @@ sources:
     url: https://tw.stock.yahoo.com/rss?category=tw-market
     limit: 50
 
-# 不能自動抓、但值得知道的資訊來源，顯示在對應分頁上方
-profiles:
-  - category: people
-    name: 游庭皓常用的資訊來源
-    note: 整理自《早晨財經速解讀》與他的貼文（2026/11–12）。標「付費」的沒辦法自動收錄，免費替代已放進本工具。
-    items:
-      - 外資投行（多經媒體轉述）：高盛、美銀、摩根士丹利、摩根大通、花旗、野村、瑞銀
-      - 產業研究：TrendForce、SemiAnalysis（付費）
-      - 外媒：彭博、華爾街日報、金融時報、日經（多為付費）
-      - 美國官方：Fed、BLS、BEA、CFTC、SEC
-      - 台灣官方：國發會景氣指標、主計總處、財政部進出口、經濟部、央行、證交所、公開資訊觀測站
-      - 圖表資料庫：Macrobond（付費，免費替代是 FRED）
+  - id: finance_technews
+    name: 財經新報
+    category: media
+    type: rss
+    url: https://finance.technews.tw/feed/
+
+# 兩位的消息從哪裡來、本站收了沒有（顯示在「兩位財經人」分頁）
+# status：full 已收錄 / headline 只有標題（全文付費）/ relay 收媒體轉述 / none 沒收錄
+# 游庭皓的部分整理自節目逐字稿、專訪與 2026/11/19–12/10 的貼文；股癌的部分來自 Telegram 貼文統計
+references:
+  - {name: 彭博 Bloomberg, who: [游庭皓, 股癌], status: headline, where: 國際外媒}
+  - {name: 金融時報 FT, who: [游庭皓, 股癌], status: headline, where: 國際外媒}
+  - {name: 華爾街日報 WSJ, who: [游庭皓], status: headline, where: 國際外媒}
+  - {name: 日經 Nikkei, who: [游庭皓], status: headline, where: 國際外媒}
+  - {name: 路透 Reuters, who: [股癌], status: none, where: 官方沒有提供 RSS}
+  - {name: 高盛、美銀、大摩、小摩等投行報告, who: [游庭皓, 股癌], status: relay, where: 券商・外資・研調}
+  - {name: TrendForce, who: [游庭皓, 股癌], status: full, where: 券商・外資・研調}
+  - {name: SemiAnalysis, who: [游庭皓], status: headline, where: 券商・外資・研調}
+  - {name: NVIDIA 等公司新聞稿, who: [股癌], status: full, where: 官方・機構（目前只有 NVIDIA）}
+  - {name: Fed、美國經濟分析局, who: [游庭皓], status: full, where: 官方・機構}
+  - {name: 美國 CPI、非農（勞工統計局）, who: [游庭皓], status: relay, where: 官方・機構（官網擋程式連線）}
+  - {name: 國發會、主計總處、財政部、經濟部, who: [游庭皓], status: relay, where: 官方・機構}
+  - {name: 中央銀行, who: [游庭皓], status: full, where: 官方・機構}
+  - {name: 證交所三大法人與融資, who: [游庭皓], status: full, where: 總覽的大盤數字}
+  - {name: 公開資訊觀測站重大訊息, who: [游庭皓], status: full, where: 官方・機構}
+  - {name: X（推特）, who: [股癌], status: none, where: 官方 API 要付費}
+  - {name: Macrobond, who: [游庭皓], status: none, where: 付費資料庫，可改用 FRED 網站}
