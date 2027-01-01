@@ -79,3 +79,35 @@ def test_telegram_photo_only_post():
 
 def test_telegram_empty_post_is_skipped():
     assert fetchers.parse_telegram_message(SOURCE, _msg("")) is None
+
+
+def test_http_get_retries_after_timeout(monkeypatch):
+    outcomes = iter([requests.ReadTimeout("slow"), _Resp(200)])
+
+    def fake_get(url, timeout):
+        result = next(outcomes)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(fetchers._session, "get", fake_get)
+    monkeypatch.setattr(fetchers.time, "sleep", lambda s: None)
+    assert fetchers.http_get("https://example.com").status_code == 200
+
+
+def test_google_title_cleanup():
+    clean = fetchers.clean_google_title
+    assert clean("主要電視品牌面板採購季減7%| 產經 - 中央社", "中央社") == "主要電視品牌面板採購季減7%"
+    assert clean("短標題| 產經 - 中央社", "中央社") == "短標題| 產經"  # 去掉後太短就不動
+
+
+def test_only_web_links_are_kept():
+    now = fetchers.datetime.now(fetchers.timezone.utc)
+    assert fetchers.make_item(SOURCE, "t", "javascript:alert(1)", now)["url"] == ""
+    assert fetchers.make_item(SOURCE, "t", "https://example.com", now)["url"] == "https://example.com"
+
+
+def test_future_or_missing_time_is_treated_as_unknown():
+    assert fetchers._entry_time({"published_parsed": (2099, 1, 1, 0, 0, 0)}) is None
+    assert fetchers._entry_time({}) is None
+    assert fetchers._entry_time({"published_parsed": (2026, 1, 1, 0, 0, 0)}).year == 2026
