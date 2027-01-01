@@ -4,9 +4,15 @@ name: 更新股市消息
 
 on:
   schedule:
-    # cron 一律是 UTC；台灣時間 = UTC + 8。避開整點，排程仍可能延遲數分鐘到更久。
-    - cron: "37 23 * * 0-4"   # 台灣 週一～週五 07:37（UTC 是前一天 23:37，所以星期往前調成週日～週四）
-    - cron: "7 7 * * 1-5"     # 台灣 週一～週五 15:07
+    # cron 一律是 UTC；台灣時間 = UTC + 8。
+    # 2026/12/23～2027/1/1 實測：GitHub 把 23:37 UTC 的排程拖 3.6～5.2 小時、07:07 UTC 的拖 7.6～10.6 小時才跑，
+    # 所以往前提早，並各排三個時段，讓至少一次落在開盤前、一次落在收盤後。準時執行也無妨，只是多更新幾次。
+    - cron: "37 17 * * 0-4"   # 盤前：台灣 週一～五 01:37
+    - cron: "7 19 * * 0-4"    # 盤前：台灣 週一～五 03:07
+    - cron: "37 20 * * 0-4"   # 盤前：台灣 週一～五 04:37
+    - cron: "37 0 * * 1-5"    # 盤後：台灣 週一～五 08:37
+    - cron: "7 4 * * 1-5"     # 盤後：台灣 週一～五 12:07
+    - cron: "7 8 * * 1-5"     # 盤後：台灣 週一～五 16:07
   workflow_dispatch: {}       # 可在 Actions 頁面或用 gh workflow run 手動觸發
 
 permissions: {}               # 預設不給任何權限，各 job 再各自宣告最小權限
@@ -38,6 +44,7 @@ jobs:
         run: python src/main.py
 
       - name: 資料有變更才 commit 回 repo
+        if: github.ref == 'refs/heads/main'   # 在其他分支手動執行只是試跑
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -61,6 +68,7 @@ jobs:
 
   deploy:
     needs: update
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

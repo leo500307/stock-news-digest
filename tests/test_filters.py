@@ -108,3 +108,64 @@ def test_cross_source_duplicate_prefers_high_priority_source():
 def test_short_titles_are_not_deduped():
     new = [_item("a", "（圖片貼文）", 1), _item("b", "（圖片貼文）", 2)]
     assert len(filters.merge_items([], new, SOURCES, NOW)) == 2
+
+
+def test_refreshed_range_removes_vanished_items_only():
+    old = filters.merge_items([], [_item("b", "很早以前的一則貼文", 50), _item("b", "後來被刪掉的貼文", 5)], SOURCES, NOW)
+    since = (NOW - timedelta(hours=10)).isoformat()
+    merged = filters.merge_items(old, [_item("b", "還在的貼文標題", 4)], SOURCES, NOW, refreshed={"b": since})
+    assert [it["title"] for it in merged] == ["還在的貼文標題", "很早以前的一則貼文"]
+
+
+def test_undated_item_keeps_first_seen_time():
+    url = "https://example.com/undated"
+    old = filters.merge_items([], [{**_item("b", "沒有時間的新聞", 9, url), "undated": True}], SOURCES, NOW)
+    again = filters.merge_items(old, [{**_item("b", "沒有時間的新聞", 0, url), "undated": True}], SOURCES, NOW)
+    assert again[0]["published"] == old[0]["published"]
+
+
+# ── 圖片併入文字 ───────────────────────────────────────────
+def _post(minute, second=0, photo=False):
+    return {"title": f"{minute}:{second}", "published": f"2026-12-17T00:{minute:02d}:{second:02d}+00:00", "_photo_only": photo}
+
+
+def test_photos_join_nearest_text_post_and_lone_photos_join_each_other():
+    posts = [_post(1), _post(1, 5, photo=True), _post(20, photo=True), _post(20, 10, photo=True), _post(40)]
+    out = filters.attach_photos(posts)
+    assert [(p["title"], p.get("photos", 0)) for p in out] == [("1:0", 1), ("20:0", 2), ("40:0", 0)]
+
+
+# ── 同一則新聞合併顯示 ──────────────────────────────────────
+def _clusters(*items, low=frozenset()):
+    return [(c["title"], len(c["others"]), c["outlets"]) for c in filters.cluster_items(list(items), low)]
+
+
+def test_same_story_from_two_outlets_is_merged():
+    a = {**_item("b", "SpaceX傳攜手博通自研AI晶片 擬交台積電代工", 1), "source": "Yahoo 股市"}
+    b = {**_item("a", "《路透》：SpaceX攜手博通自研AI晶片！擬交台積電代工", 2), "source": "鉅亨網 台股"}
+    assert _clusters(a, b) == [(a["title"], 1, 2)]
+
+
+def test_same_outlet_counts_once_and_direct_source_leads():
+    a = {**_item("g", "台股重挫八百點失守月線 電子權值股賣壓湧現", 1), "outlet": "Yahoo股市"}
+    b = {**_item("b", "台股重挫八百點失守月線 電子權值股賣壓", 2), "source": "Yahoo 股市"}
+    assert _clusters(a, b, low={"g"}) == [(b["title"], 1, 1)]
+
+
+def test_template_headlines_with_different_facts_stay_separate():
+    a = _item("b", "產業：DRAM盤中報價普遍下跌，其中DDR5 16Gb均價為53.3美元", 1)
+    b = _item("b", "產業：DRAM盤中報價普遍下跌，其中DDR5 16Gb均價為52.5美元", 20)
+    c = _item("b", "光耀:公告本公司受邀參加證券公司舉辦之線上法人說明會", 1)
+    d = _item("b", "泰霖:公告本公司受邀參加證券公司舉辦之線上法人說明會", 2)
+    assert len(_clusters(a, b)) == 2
+    assert len(_clusters(c, d)) == 2
+
+
+def test_similar_headlines_days_apart_stay_separate():
+    assert len(_clusters(_item("b", "台股開盤上漲 電子股領軍反攻", 1), _item("b", "台股開盤上漲 電子股領軍反攻", 60, "https://x/2"))) == 2
+
+
+def test_changed_rules_also_apply_to_stored_items():
+    old = filters.merge_items([], [_item("b", "公司稽核主管異動", 5), _item("b", "公司取得重大訂單", 6)], SOURCES, NOW)
+    stricter = [{**s, "exclude": "稽核主管"} if s["id"] == "b" else s for s in SOURCES]
+    assert [it["title"] for it in filters.merge_items(old, [], stricter, NOW)] == ["公司取得重大訂單"]

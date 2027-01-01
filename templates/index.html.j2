@@ -1,3 +1,24 @@
+{% macro card(it, show_day=false) %}
+<article class="item" data-source="{{ it.source }}">
+  <div class="meta">
+    <span>{{ it.day ~ ' ' if show_day }}{{ it.time }}{{ ' 收錄' if it.undated }}</span>
+    <span class="src">{{ it.source }}</span>
+    {% if it.outlet %}<span>{{ it.outlet }}</span>{% endif %}
+    {% for who in it.used_by %}<span class="who">{{ who }}常引用</span>{% endfor %}
+    {% if it.photos %}<span>附圖 {{ it.photos }} 張</span>{% endif %}
+    {% if it.is_new %}<span class="new">新</span>{% endif %}
+  </div>
+  {% if it.url %}<a class="title" href="{{ it.url }}" target="_blank" rel="noopener noreferrer">{{ it.title }}</a>
+  {% else %}<span class="title">{{ it.title }}</span>{% endif %}
+  {% if it.summary %}<p class="summary">{{ it.summary }}</p>{% endif %}
+  {% if it.cited %}<p class="cited">引用：{{ it.cited | join('、') }}</p>{% endif %}
+  {% if it.others %}
+  <details class="others"><summary>{{ it.outlets ~ ' 家媒體報導' if it.outlets > 1 else '相關報導' }}，另有 {{ it.others | length }} 則</summary>
+    <ul>{% for o in it.others %}<li>{{ o.name }}：<a href="{{ o.url }}" target="_blank" rel="noopener noreferrer">{{ o.title }}</a></li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+</article>
+{% endmacro %}
 <!DOCTYPE html>
 <html lang="zh-Hant-TW">
 <head>
@@ -7,71 +28,75 @@
 <title>股市消息整合</title>
 <style>
   :root {
-    --bg: #f6f6f3; --card: #ffffff; --text: #1c1c1e; --muted: #66666d; --line: #e3e3de;
-    --accent: #0b63c1; --chip: #eef0f3; --new: #c2410c; --bar: #9cc3ee; --bad: #b42318;
+    color-scheme: light dark;
+    --bg: #f6f6f3; --card: #ffffff; --text: #1c1c1e; --muted: #62626a; --line: #e3e3de;
+    --accent: #0b63c1; --on-accent: #ffffff; --chip: #eef0f3; --new: #b93a0a; --bar: #2a78d6; --bad: #b42318;
+    --up: #c0262d; --down: #0a7a48;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #131315; --card: #1c1c1f; --text: #ececef; --muted: #9c9ca4; --line: #2c2c31;
-      --accent: #6ea8ff; --chip: #2a2c31; --new: #ff8f5e; --bar: #2f5b8c; --bad: #ff8a80;
+      --bg: #131315; --card: #1c1c1f; --text: #ececef; --muted: #a2a2aa; --line: #2f2f35;
+      --accent: #7ab0ff; --on-accent: #10131a; --chip: #2a2c31; --new: #ff9a6c; --bar: #3987e5; --bad: #ff8a80;
+      --up: #ff8580; --down: #4cc38a;
     }
   }
   * { box-sizing: border-box; }
   body {
-    margin: 0; background: var(--bg); color: var(--text);
+    margin: 0; background: var(--bg); color: var(--text); overflow-wrap: anywhere;
     font: 15px/1.6 -apple-system, "Segoe UI", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
   }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .wrap { max-width: 860px; margin: 0 auto; padding: 0 16px; }
   header { position: sticky; top: 0; z-index: 10; background: var(--bg); border-bottom: 1px solid var(--line); }
-  .top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 12px 0 8px; }
+  .top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 12px; padding: 10px 0 8px; }
   h1 { font-size: 18px; margin: 0; }
+  h2 { font-size: 15px; margin: 22px 0 8px; }
   .updated { color: var(--muted); font-size: 13px; }
-  .search {
-    width: 100%; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px;
-    background: var(--card); color: var(--text); font-size: 15px;
-  }
-  nav { display: flex; gap: 2px; overflow-x: auto; padding-top: 6px; }
-  nav button {
-    border: none; background: none; padding: 8px 12px; border-bottom: 2px solid transparent;
-    color: var(--muted); font: inherit; white-space: nowrap; cursor: pointer;
-  }
+  .stale { color: var(--bad); font-weight: 600; }
+  .search { width: 100%; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); font-size: 16px; }
+  nav { display: flex; gap: 2px; overflow-x: auto; padding-top: 4px; scrollbar-width: none; }
+  nav button { border: 0; background: none; padding: 10px 11px; border-bottom: 2px solid transparent; color: var(--muted); font: inherit; white-space: nowrap; cursor: pointer; }
   nav button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
   .count { font-size: 12px; color: var(--muted); margin-left: 4px; font-variant-numeric: tabular-nums; }
+  .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .tile { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+  .tile .label { color: var(--muted); font-size: 12px; }
+  .tile .value { font-size: 20px; font-weight: 600; line-height: 1.35; }
+  .delta { font-size: 13px; }
+  .up { color: var(--up); } .down { color: var(--down); }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 4px; }
-  .chip {
-    border: 1px solid var(--line); background: var(--card); color: var(--text);
-    border-radius: 999px; padding: 2px 10px; font: inherit; font-size: 13px; cursor: pointer;
-  }
-  .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .chip { border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 999px; padding: 4px 11px; font: inherit; font-size: 13px; cursor: pointer; }
+  .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
   .day { font-size: 13px; color: var(--muted); font-weight: 600; margin: 18px 0 6px; }
-  .item { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
-  .meta { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); }
+  .item { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; content-visibility: auto; contain-intrinsic-size: auto 76px; }
+  .meta { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: center; font-size: 12px; color: var(--muted); }
   .src { background: var(--chip); border-radius: 4px; padding: 0 6px; }
+  .who { border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; }
   .new { color: var(--new); font-weight: 700; }
-  a.title { display: block; margin-top: 2px; color: var(--text); text-decoration: none; font-weight: 600; }
+  .title { display: block; margin-top: 2px; color: var(--text); text-decoration: none; font-weight: 600; }
   a.title:hover { color: var(--accent); text-decoration: underline; }
-  .summary {
-    margin: 4px 0 0; color: var(--muted); font-size: 13px;
-    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
-  }
-  .cited { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
-  .tag { font-size: 12px; border: 1px solid var(--line); border-radius: 4px; padding: 0 6px; color: var(--muted); }
-  details.panel { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 14px 0 4px; }
-  details.panel summary { cursor: pointer; font-weight: 600; }
-  details.panel summary .note { font-weight: 400; }
-  .panel ul { margin: 8px 0 0; padding-left: 1.2em; font-size: 14px; }
-  .bars { list-style: none; padding: 0 !important; }
-  .bars li { display: grid; grid-template-columns: minmax(7em, 11em) 1fr 2.5em; gap: 8px; align-items: center; font-size: 13px; margin: 3px 0; }
-  .track { height: 10px; }
-  .bar { display: block; height: 10px; background: var(--bar); border-radius: 3px; }
-  .n { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .summary { margin: 4px 0 0; color: var(--muted); font-size: 13px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .cited { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+  .others { margin-top: 6px; font-size: 13px; }
+  .others summary { color: var(--accent); cursor: pointer; padding: 2px 0; }
+  .others ul { margin: 4px 0 0; padding-left: 1.2em; color: var(--muted); }
+  .others a { color: var(--text); }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 14px 0 0; }
+  .panel > summary { cursor: pointer; font-weight: 600; }
+  .panel > summary .note { font-weight: 400; }
+  table { border-collapse: collapse; width: 100%; margin-top: 8px; font-size: 13px; }
+  th { text-align: left; color: var(--muted); font-weight: 500; }
+  th, td { padding: 5px 8px 5px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .bars { list-style: none; padding: 0; margin: 10px 0 0; }
+  .bars li { display: grid; grid-template-columns: minmax(7em, 12em) 1fr 2em; gap: 8px; align-items: center; font-size: 13px; margin: 4px 0; }
+  .bar { display: block; height: 10px; background: var(--bar); border-radius: 0 4px 4px 0; }
+  .n { text-align: right; font-variant-numeric: tabular-nums; }
   .note { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
   .empty { color: var(--muted); text-align: center; padding: 40px 0; }
-  footer { color: var(--muted); font-size: 12px; padding: 24px 16px 48px; }
-  footer table { border-collapse: collapse; width: 100%; margin-top: 8px; }
-  footer td { padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  footer { color: var(--muted); font-size: 12px; padding-top: 24px; padding-bottom: 48px; }
   .bad { color: var(--bad); }
   [hidden] { display: none !important; }
+  @media (max-width: 480px) { .tile { padding: 8px 9px; } .tile .value { font-size: 17px; } .delta { font-size: 12px; } }
 </style>
 </head>
 <body>
@@ -79,87 +104,100 @@
   <div class="wrap">
     <div class="top">
       <h1>股市消息整合</h1>
-      <span class="updated">更新：{{ updated }}</span>
+      <span class="updated" id="updated" data-iso="{{ updated_iso }}">更新：{{ updated }}</span>
     </div>
-    <input id="q" class="search" type="search" placeholder="搜尋標題、摘要、來源（空格分隔多個關鍵字）" aria-label="搜尋">
-    <nav role="tablist">
-      {%- for tab in tabs %}
-      <button role="tab" id="tab-{{ tab.id }}" data-tab="{{ tab.id }}" aria-controls="panel-{{ tab.id }}"
-              aria-selected="{{ 'true' if loop.first else 'false' }}">{{ tab.name }}<span class="count">{{ tab.count }}</span></button>
-      {%- endfor %}
+    <input id="q" class="search" type="search" placeholder="搜尋標題、摘要、來源" aria-label="搜尋，可用空格分隔多個關鍵字">
+    <nav role="tablist" aria-label="分頁">
+      <button role="tab" id="tab-overview" data-tab="overview" aria-controls="panel-overview" aria-selected="true">總覽</button>
+      {% for tab in tabs %}
+      <button role="tab" id="tab-{{ tab.id }}" data-tab="{{ tab.id }}" aria-controls="panel-{{ tab.id }}" aria-selected="false">{{ tab.name }}<span class="count">{{ tab.count }}</span></button>
+      {% endfor %}
     </nav>
   </div>
 </header>
 
 <main class="wrap">
-{%- for tab in tabs %}
-  <section role="tabpanel" id="panel-{{ tab.id }}" aria-labelledby="tab-{{ tab.id }}"{% if not loop.first %} hidden{% endif %}>
-
-    {%- for c in citations if c.category == tab.id %}
-    <details class="panel">
-      <summary>{{ c.name }}：引用來源排行{% if c.labels %}<span class="note">　前三：{% for label, n in c.labels[:3] %}{{ label }}{% if not loop.last %}、{% endif %}{% endfor %}</span>{% endif %}</summary>
-      {%- if c.labels %}
-      <ul class="bars">
-        {%- for label, n in c.labels %}
-        <li><span>{{ label }}</span><span class="track"><span class="bar" style="width: {{ (n / c.max * 100) | round(1) }}%"></span></span><span class="n">{{ n }}</span></li>
-        {%- endfor %}
-      </ul>
-      {%- if c.x_accounts %}
-      <p class="note">X 帳號：{% for h, n in c.x_accounts %}@{{ h }}（{{ n }}）{% if not loop.last %}、{% endif %}{% endfor %}</p>
-      {%- endif %}
-      {%- else %}
-      <p class="note">還沒有統計資料。</p>
-      {%- endif %}
-      <p class="note">統計 {{ c.since_label }} 起 {{ c.posts }} 則貼文（已排除集數通知與業配）裡的連結與文字提及，同一則貼文的同一來源只算一次。圖片裡的來源無法辨識。</p>
-    </details>
-    {%- endfor %}
-
-    {%- for p in profiles if p.category == tab.id %}
-    <details class="panel">
-      <summary>{{ p.name }}</summary>
-      <ul>{% for line in p['items'] %}<li>{{ line }}</li>{% endfor %}</ul>
-      {%- if p.note %}<p class="note">{{ p.note }}</p>{% endif %}
-    </details>
-    {%- endfor %}
-
-    <div class="chips">
-      <button class="chip" aria-pressed="true" data-source="">全部</button>
-      {%- for s in tab.sources %}
-      <button class="chip" aria-pressed="false" data-source="{{ s }}">{{ s }}</button>
-      {%- endfor %}
+  <section role="tabpanel" id="panel-overview" aria-labelledby="tab-overview">
+    {% if tiles %}
+    <h2>大盤 {{ market_day }}</h2>
+    <div class="tiles">
+      {% for t in tiles %}
+      <div class="tile">
+        <div class="label">{{ t.label }}{{ '・' ~ t.day if t.day }}</div>
+        <div class="value">{{ t.value }}</div>
+        {% if t.delta %}<div class="delta {{ t.direction }}">{{ {'up': '▲', 'down': '▼'}.get(t.direction, '') }} {{ t.delta }}</div>{% endif %}
+      </div>
+      {% endfor %}
     </div>
+    <p class="note">證交所公布的最近交易日數字。紅色是上漲、買超或增加，綠色是下跌、賣超或減少。</p>
+    {% endif %}
+    <h2>最多媒體報導（{{ overview.hours }} 小時內）</h2>
+    {% for it in overview.hot %}{{ card(it, true) }}{% else %}<p class="empty">這段時間沒有多家媒體同時報導的新聞</p>{% endfor %}
+    <h2>股癌、游庭皓最新動態</h2>
+    {% for it in overview.people %}{{ card(it, true) }}{% else %}<p class="empty">目前沒有資料</p>{% endfor %}
+  </section>
 
-    {%- for group in tab.groups %}
+  {% for tab in tabs %}
+  <section role="tabpanel" id="panel-{{ tab.id }}" aria-labelledby="tab-{{ tab.id }}" data-list hidden>
+    {% if tab.id == 'people' and references %}
+    <details class="panel">
+      <summary>他們的消息從哪裡來？ <span class="note">{{ references | length }} 個來源，以及本站收了哪些</span></summary>
+      <table>
+        <thead><tr><th>來源</th><th>誰引用</th><th>本站</th></tr></thead>
+        <tbody>
+        {% for r in references %}
+        <tr><td>{{ r.name }}</td><td>{{ r.who | join('、') }}</td><td>{{ r.label }}<br><span class="note">{{ r.where }}</span></td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      <p class="note">游庭皓的部分整理自他的節目逐字稿、專訪，以及 2026 年 11 月中到 12 月上旬的貼文；股癌的部分來自下方的 Telegram 貼文統計。</p>
+    </details>
+    {% endif %}
+    {% for c in citations if c.category == tab.id %}
+    <details class="panel">
+      <summary>{{ c.name }}：引用來源排行</summary>
+      {% if c.labels %}
+      <ul class="bars">
+        {% for label, n in c.labels %}
+        <li title="{{ label }}：{{ n }} 則貼文"><span>{{ label }}</span><span><span class="bar" style="width: {{ (n / c.max * 100) | round(1) }}%"></span></span><span class="n">{{ n }}</span></li>
+        {% endfor %}
+      </ul>
+      {% if c.x_accounts %}<p class="note">X 帳號：{% for h, n in c.x_accounts %}@{{ h }}（{{ n }}）{{ '、' if not loop.last }}{% endfor %}</p>{% endif %}
+      {% else %}<p class="note">還沒有統計資料。</p>{% endif %}
+      <p class="note">{{ c.since_label }}起 {{ c.posts }} 則貼文，不含集數通知與業配。一則貼文的同一來源只算一次，圖片裡的來源無法辨識。</p>
+    </details>
+    {% endfor %}
+    <div class="chips" role="group" aria-label="依來源篩選">
+      <button class="chip" aria-pressed="true" data-source="">全部</button>
+      {% for s in tab.sources %}
+      <button class="chip" aria-pressed="false" data-source="{{ s }}">{{ s }}</button>
+      {% endfor %}
+    </div>
+    {% for group in tab.groups %}
     <div class="group">
       <div class="day">{{ group.label }}</div>
-      {%- for it in group['items'] %}
-      <article class="item" data-source="{{ it.source }}">
-        <div class="meta"><span>{{ it.time }}</span><span class="src">{{ it.source }}</span>{% if it.is_new %}<span class="new">新</span>{% endif %}</div>
-        <a class="title" href="{{ it.url }}" target="_blank" rel="noopener noreferrer">{{ it.title }}</a>
-        {%- if it.summary %}<p class="summary">{{ it.summary }}</p>{% endif %}
-        {%- if it.cited %}<div class="cited">{% for c in it.cited %}<span class="tag">{{ c }}</span>{% endfor %}</div>{% endif %}
-      </article>
-      {%- endfor %}
+      {% for it in group.cards %}{{ card(it) }}{% endfor %}
     </div>
-    {%- else %}
+    {% else %}
     <p class="empty">目前沒有資料</p>
-    {%- endfor %}
-    <p class="empty" data-nomatch hidden>沒有符合的消息</p>
+    {% endfor %}
+    <p class="empty" data-nomatch hidden>這個分頁沒有符合的消息</p>
+    {% if tab.hidden_count %}<p class="note">只顯示最新 {{ tab.count }} 則，較舊的 {{ tab.hidden_count }} 則沒有列出。</p>{% endif %}
   </section>
-{%- endfor %}
+  {% endfor %}
 </main>
 
 <footer class="wrap">
   <details>
     <summary>資料來源狀態（{{ ok_count }}/{{ status | length }} 正常）</summary>
     <table>
-      {%- for s in status %}
+      {% for s in status %}
       <tr>
         <td>{{ s.name }}</td>
-        <td>{% if s.ok %}✅ {{ s.count }} 則{% else %}<span class="bad">❌ {{ s.error }}</span>{% endif %}</td>
-        <td>最後成功：{{ s.last_ok or '—' }}</td>
+        <td>{% if s.ok %}{{ s.count }} 則{{ '，略過 ' ~ s.skipped ~ ' 則' if s.skipped }}{% else %}<span class="bad">失敗：{{ s.error }}</span>{% endif %}</td>
+        <td>{{ s.last_ok or '尚未成功' }}</td>
       </tr>
-      {%- endfor %}
+      {% endfor %}
     </table>
   </details>
   <p>本頁只整理公開的標題、連結與簡短摘要，內容著作權屬原作者，請點連結看原文。資訊整理不構成投資建議。</p>
@@ -169,21 +207,43 @@
 (() => {
   const tabs = [...document.querySelectorAll('[role="tab"]')];
   const panels = [...document.querySelectorAll('[role="tabpanel"]')];
+  const lists = panels.filter(p => 'list' in p.dataset);
   const q = document.getElementById('q');
-  document.querySelectorAll('.item').forEach(el => { el._t = el.textContent.toLowerCase(); });
+  lists.forEach(p => p.querySelectorAll('.item').forEach(el => { el._t = el.textContent.toLowerCase(); }));
+
+  const updated = document.getElementById('updated');
+  const hours = Math.floor((Date.now() - new Date(updated.dataset.iso)) / 36e5);
+  if (hours >= 1) updated.append(`（${hours < 48 ? hours + ' 小時' : Math.floor(hours / 24) + ' 天'}前）`);
+  const day = new Date().getDay();
+  if (hours >= 24 && day > 1 && day < 6) updated.classList.add('stale');
 
   function show(id) {
-    tabs.forEach(t => t.setAttribute('aria-selected', String(t.dataset.tab === id)));
+    tabs.forEach(t => {
+      const on = t.dataset.tab === id;
+      t.setAttribute('aria-selected', String(on));
+      t.tabIndex = on ? 0 : -1;
+      if (on) t.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    });
     panels.forEach(p => { p.hidden = p.id !== 'panel-' + id; });
     history.replaceState(null, '', '#' + id);
   }
-  tabs.forEach(t => t.addEventListener('click', () => show(t.dataset.tab)));
+  tabs.forEach((t, i) => {
+    t.addEventListener('click', () => { show(t.dataset.tab); scrollTo(0, 0); });
+    t.addEventListener('keydown', e => {
+      const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      if (!step) return;
+      const next = tabs[(i + step + tabs.length) % tabs.length];
+      next.focus(); show(next.dataset.tab);
+    });
+  });
   const initial = location.hash.slice(1);
   if (tabs.some(t => t.dataset.tab === initial)) show(initial);
 
+  const current = () => tabs.find(t => t.getAttribute('aria-selected') === 'true').dataset.tab;
   function apply() {
     const words = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    panels.forEach((p, i) => {
+    const found = {};
+    lists.forEach(p => {
       const src = p.dataset.source || '';
       let n = 0;
       p.querySelectorAll('.item').forEach(el => {
@@ -192,14 +252,20 @@
         if (ok) n++;
       });
       p.querySelectorAll('.group').forEach(g => { g.hidden = !g.querySelector('.item:not([hidden])'); });
-      const nm = p.querySelector('[data-nomatch]');
-      if (nm) nm.hidden = n > 0 || !p.querySelector('.item');
-      tabs[i].querySelector('.count').textContent = n;
+      p.querySelector('[data-nomatch]').hidden = n > 0 || !p.querySelector('.item');
+      const id = p.id.slice(6);
+      found[id] = n;
+      document.querySelector(`#tab-${id} .count`).textContent = n;
     });
+    // 在總覽搜尋，或目前分頁沒有結果時，跳到結果最多的分頁
+    if (words.length && !found[current()]) {
+      const best = Object.entries(found).sort((a, b) => b[1] - a[1])[0];
+      if (best[1]) show(best[0]);
+    }
   }
   let timer;
-  q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(apply, 150); });
-  panels.forEach(p => p.querySelectorAll('.chip').forEach(c => c.addEventListener('click', () => {
+  q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(apply, 200); });
+  lists.forEach(p => p.querySelectorAll('.chip').forEach(c => c.addEventListener('click', () => {
     p.dataset.source = c.dataset.source;
     p.querySelectorAll('.chip').forEach(x => x.setAttribute('aria-pressed', String(x === c)));
     apply();
